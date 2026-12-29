@@ -1,0 +1,17 @@
+{
+  "id": "./Anormalidades.html",
+  "name": "Controle de anormalidades",
+  "short_name": "Anormalidades",
+  "description": "Registro de pacotes avariados na operação do HUB Contagem.",
+  "lang": "pt-BR",
+  "start_url": "./Anormalidades.html",
+  "scope": "./Anormalidades.html",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0d4f2a",
+  "icons": [
+    {"src": "anormalidades-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "anormalidades-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "anormalidades-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

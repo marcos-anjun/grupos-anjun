@@ -1331,7 +1331,7 @@ $('qCopiar').addEventListener('click',async()=>{let ok=false;try{await navigator
 
 /* ---------- aplicativo na tela inicial ---------- */
 let convite=null;const NAOINST=APP+'-sem-convite';
-if('serviceWorker' in navigator&&/^http/.test(location.protocol))navigator.serviceWorker.register('anormalidades-sw.js',{scope:'./Anormalidades.html'}).catch(()=>{});
+if('serviceWorker' in navigator&&/^http/.test(location.protocol))navigator.serviceWorker.register('anormalidades-sw.js',{scope:'./Anormalidades.html'}).then(r=>r.update()).catch(()=>{});
 window.addEventListener('beforeinstallprompt',e=>{let nao=null;try{nao=localStorage.getItem(NAOINST);}catch(_){}
   e.preventDefault();convite=e;$('fInst').hidden=!!nao;});
 $('bInst').addEventListener('click',async()=>{const c=convite;convite=null;$('fInst').hidden=true;if(c)try{await c.prompt();}catch(_){}});

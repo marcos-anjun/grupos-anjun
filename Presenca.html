@@ -1535,9 +1535,11 @@ $('rsenF').addEventListener('submit',async e=>{
   x.hash=await hashSenha(x.usuario,sn);save('Senha redefinida');
 });
 /* ===== controle do treinamento: identificação, progresso e notas =====
-   github.io: grava no banco da Presença (só envia; ler, só a gestão). localhost: modo de teste, tudo neste computador.
+   github.io e presenca-anjun.pages.dev (Cloudflare): grava no banco da Presença (só envia; ler, só a gestão). localhost: modo de teste, tudo neste computador.
    Em qualquer outro endereço (claude.ai) não há como registrar, e o guia abre sem identificação. */
-const TR=/^(localhost|127\.0\.0\.1)$/.test(location.hostname)?'teste':location.hostname==='marcos-anjun.github.io'?'banco':'';
+const TR=/^(localhost|127\.0\.0\.1)$/.test(location.hostname)?'teste':location.hostname==='marcos-anjun.github.io'||/^presenca-anjun(-[a-z0-9]+)?\.pages\.dev$/.test(location.hostname)?'banco':'';
+/* no Cloudflare, os botões que apontam para o endereço do GitHub abrem a mesma página daqui */
+if(/\.pages\.dev$/.test(location.hostname))document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href^="https://marcos-anjun.github.io/grupos-anjun/"]');if(a)a.href=location.origin+a.getAttribute('href').slice('https://marcos-anjun.github.io/grupos-anjun'.length)},true);
 const FB={apiKey:'AIzaSyAS6lVdTpOjMfxCrZXmVV1ZULQ5il0OQWM',authDomain:'escalas-anjun-t2.firebaseapp.com',projectId:'escalas-anjun-t2',appId:'1:547237206660:web:c83ade8b83a8c0e99d40d1'};
 const TCOL='treino_pessoas',TLS='guia-treino',TSS='guia-treino-pessoa',TBT='guia-teste-banco',PAUSA=60*60e3;
 const lerJ=(s,k,p)=>{try{return JSON.parse(s.getItem(k)||'null')||p}catch(e){return p}};

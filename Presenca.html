@@ -7563,7 +7563,9 @@ function hhDesenhar() {
     ${hhExpHtml(exp, saidas, ed, HHG.cache[data])}
     <div class="card" style="margin-top:12px"><div class="spread" style="align-items:center;gap:10px;flex-wrap:wrap"><div><h3 style="margin:0">Total de pacotes carregados</h3><small class="mut">Total do turno, digitado aqui. Sai no Report do turno.</small></div>
       <input id="hh-carreg" type="number" min="0" inputmode="numeric" value="${hhCarreg(doc) ?? ''}" placeholder="0" style="width:160px;padding:8px;text-align:right;font-size:18px;font-weight:700" ${ed ? '' : 'disabled'}></div></div>
+    <div id="hh-lark"></div>
     <div id="hh-placar">${PLC.k === t + '_' + data ? PLC.html : ''}</div>`;
+  hhLarkPintar(); hhLarkLer(data);
   el.querySelectorAll('[data-hq]').forEach(i => i.onchange = () => hhSalvarHora(t, data, i.dataset.hq, i.value === '' ? null : Math.max(0, parseInt(i.value, 10) || 0)));
   el.querySelectorAll('[data-hs]').forEach(i => hmSalvarAoTerminar(i, v => hhSalvarSaida(t, data, i.dataset.hs, { prev: v, prevOrig: 'manual' })));
   el.querySelectorAll('[data-hsu]').forEach(b => b.onclick = () => hhSalvarSaida(t, data, b.dataset.hsu, { prev: b.dataset.v, prevProg: b.dataset.v, prevOrig: 'programação' }));
@@ -7582,6 +7584,35 @@ function hhDesenhar() {
   const rdd = $('#hh-reldia'); if (rdd) rdd.onclick = () => relDiaAbrir();
   const xa = $('#hh-xa'); if (xa) xa.onclick = () => hhJustExtra(K);
   const xn = $('#hh-xn'); if (xn) xn.onclick = () => hhJustNovo(K);
+}
+/* ---------- Reporte teste (robô do Lark) ao lado do Hora a hora: só mostra, nunca grava ---------- */
+const HHL = {};   /* dia → { em, r } ou { em, erro } */
+async function hhLarkLer(data, forca) {
+  const c = HHL[data]; if (c && (c.lendo || (!forca && Date.now() - c.em < 300000))) return;
+  HHL[data] = { em: Date.now(), lendo: true, r: c && c.r };
+  try { HHL[data] = { em: Date.now(), r: await larkApi('reporte&dia=' + data) }; }
+  catch (e) { HHL[data] = { em: Date.now(), erro: /rota desconhecida|ainda não tem/.test(e.message) ? 'o Worker publicado ainda não lê o Reporte teste' : (e.message || msgErro(e)) }; }
+  hhLarkPintar();
+}
+function hhLarkPintar() {
+  const el = $('#hh-lark'); if (!el || !HH.ctx) return;
+  const t = HH.t, data = HH.data, c = HHL[data], doc = HH.ctx.horaDocs[t] || {}, n = v => v == null ? '<span class="mut">—</span>' : fmtNum(v);
+  let corpo;
+  if (!c || (c.lendo && !c.r)) corpo = '<div class="empty">Lendo o Reporte teste…</div>';
+  else if (c.erro) corpo = `<div class="empty">Não deu para ler: ${esc(c.erro)}</div>`;
+  else if (!c.r.tem) corpo = '<div class="empty">Nenhum reporte do robô neste dia.</div>';
+  else {
+    const r = c.r, x = r.turnos[t], nh = hhQtdHoras(doc), sm = hhSM(doc), so = nh ? hhSoma(doc) : null, car = hhCarreg(doc), cheio = nh > 0 && sm.tem === nh;
+    const ult = hhHoras(t).filter(i => { const h = (doc.horas || {})[hhKey(i)]; return h && h.q != null && h.q !== ''; }).pop();
+    const dif = (a, b) => a == null ? '<span class="mut">—</span>' : (b > a ? '+' : '') + fmtNum(b - a);
+    const li = (nome, a, b) => `<tr><td>${nome}</td><td class="n">${n(a)}</td><td class="n"><b>${fmtNum(b)}</b></td><td class="n">${dif(a, b)}</td></tr>`;
+    corpo = `<div class="scroll" style="margin-top:8px"><table class="tbl"><tr><th>${TNAME[t]}</th><th class="n">Lançado aqui${ult != null ? '<br><small>até ' + hhRot(ult).slice(6) + '</small>' : ''}</th><th class="n">Robô<br><small>${r.fechado ? 'fechamento' : 'até ' + fmtDT(r.em)}</small></th><th class="n">Diferença</th></tr>
+      ${li('Processado', so, x.proc)}${li('Sorter', cheio ? sm.s : null, x.sorter)}${li('Manual', cheio ? sm.m : null, x.manual)}${li('Carregado', car, x.carreg)}</table></div>
+      ${r.backlog ? `<p style="margin:8px 0 0">📦 Backlog no hub: <b>${fmtNum(r.backlog.total)}</b> pacotes${r.backlog.h36 != null ? `, ${fmtNum(r.backlog.h36)} com 36h ou mais` : ''} <small class="mut">(corte ${esc(r.backlog.corte)})</small></p>` : ''}
+      ${r.fechado ? '' : '<small class="mut">Os horários são diferentes, então uma diferença durante o turno é normal. Compare para valer no fechamento.</small>'}`;
+  }
+  el.innerHTML = `<div class="card" style="margin-top:12px"><div class="spread"><div><h3 style="margin:0">🤖 Reporte teste (Lark)</h3><small class="mut">Só para comparar. Nada daqui é gravado no Hora a hora.</small></div><button class="btn sm" id="hh-lk" ${c && c.lendo ? 'disabled' : ''}>🔄 Atualizar</button></div>${corpo}</div>`;
+  $('#hh-lk', el).onclick = () => { hhLarkLer(data, true); hhLarkPintar(); };
 }
 /* texto da hora para enviar no grupo */
 function hhTextoHora(K, R, obs) {

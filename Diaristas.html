@@ -421,6 +421,7 @@ dialog form.card{border:0}
 <div class="wrap">
 
   <!-- DIAS TRABALHADOS (uma aba por empresa) -->
+  <p id="avisoAntigos" class="hint" style="margin:0 0 10px" hidden><span id="txtAntigos"></span> <button type="button" class="btn" id="btnAntigos">Atualizar agora</button></p>
   <section class="panel" id="panel-dias">
     <div class="grid">
       <form class="card" id="formDiaria" autocomplete="off">
@@ -789,7 +790,7 @@ import {
   createUserWithEmailAndPassword, deleteUser, signOut, updatePassword, reauthenticateWithCredential, EmailAuthProvider
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, getDocs, onSnapshot, query, where,
+  getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, query, where,
   addDoc, updateDoc, deleteDoc, setDoc, writeBatch, serverTimestamp, arrayUnion
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
@@ -1000,7 +1001,63 @@ async function entrar(user) {
   iniciarApp();
 }
 
-function pararListeners() { unsubs.forEach(u => u()); unsubs = []; }
+function pararListeners() { unsubs.forEach(u => u()); unsubs = []; antigosAoVivo = {}; $('avisoAntigos').hidden = true; }
+
+/* ---------- menos leituras do Firebase ----------
+   Os últimos DIAS_VIVO dias ficam em tempo real. Os dias mais antigos são lidos do servidor uma vez por dia em cada aparelho
+   e, no resto do dia, vêm do cache do próprio Firestore (sem custo). O que este aparelho altera aparece na hora;
+   alteração antiga feita em outro aparelho aparece no dia seguinte ou no botão "Atualizar agora". */
+const DIAS_VIVO = 7;
+let antigosAoVivo = {};   // coleção → função que relê os dias antigos no servidor
+const chaveAntigos = col => 'diaristas_antigos_' + col + '_' + (auth.currentUser ? auth.currentUser.uid : '');
+const lerAntigos = col => { try { return JSON.parse(localStorage.getItem(chaveAntigos(col)) || 'null'); } catch (_) { return null; } };
+function pintarAntigos() {
+  const m = lerAntigos(C.diarias), el = $('avisoAntigos');
+  if (!antigosAoVivo[C.diarias]) { el.hidden = true; return; }
+  el.hidden = false;
+  $('txtAntigos').textContent = m && m.em ? `Dias com mais de ${DIAS_VIVO} dias atualizados em ${new Date(m.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.` : `Dias com mais de ${DIAS_VIVO} dias ainda não atualizados.`;
+}
+function ouvirPorPartes(col, filtros, desde, aoMudar, qSemIndice) {
+  const corte = new Date(Date.now() - DIAS_VIVO * 864e5).toLocaleDateString('sv-SE');
+  const linhas = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+  const qNovos = query(collection(db, col), ...filtros, where('data', '>=', corte));
+  const qAntigos = query(collection(db, col), ...filtros, where('data', '>=', desde), where('data', '<', corte));
+  let ativo = true, novos = null, antigos = [], pararCache = null, refeito = false;
+  unsubs.push(() => { ativo = false; if (pararCache) pararCache(); });
+  const juntar = () => { if (!ativo) return; const m = new Map(); antigos.concat(novos || []).forEach(x => m.set(x.id, x)); aoMudar([...m.values()]); };
+  unsubs.push(onSnapshot(qNovos, s => { novos = linhas(s); juntar(); }, e => {
+    if (!(qSemIndice && ativo && e && e.code === 'failed-precondition')) return erroListener(e);
+    console.warn('Diaristas: falta índice para a consulta por data, usando a antiga. Crie pelo link:', e.message);
+    ativo = false; if (pararCache) pararCache(); delete antigosAoVivo[col]; pintarAntigos();
+    unsubs.push(onSnapshot(qSemIndice, s => aoMudar(linhas(s)), erroListener));
+  }));
+  const doCache = () => {
+    if (!ativo) return; if (pararCache) pararCache();
+    pararCache = onSnapshot(qAntigos, { source: 'cache' }, s => {
+      const m = lerAntigos(col);
+      /* o navegador limpou o cache: relê do servidor uma vez */
+      if (!refeito && m && s.size < m.n * 0.9) { refeito = true; doServidor().catch(() => {}); return; }
+      antigos = linhas(s); juntar();
+    }, erroListener);
+  };
+  const doServidor = async () => {
+    try {
+      const s = await getDocsFromServer(qAntigos); if (!ativo) return;
+      try { localStorage.setItem(chaveAntigos(col), JSON.stringify({ dia: hoje(), n: s.size, em: Date.now() })); } catch (_) {}
+      antigos = linhas(s); juntar(); refeito = true;
+    } finally { doCache(); if (ativo) pintarAntigos(); }
+  };
+  antigosAoVivo[col] = doServidor;
+  const m = lerAntigos(col);
+  if (m && m.dia === hoje()) doCache(); else doServidor().catch(e => console.warn('Diaristas: dias antigos só do cache agora.', e && e.message));
+  pintarAntigos();
+}
+$('btnAntigos').addEventListener('click', async () => {
+  const b = $('btnAntigos'); b.disabled = true;
+  try { await Promise.all(Object.values(antigosAoVivo).map(f => f())); toast('Dias antigos atualizados'); }
+  catch (e) { toast('Não foi possível atualizar agora. Tente de novo.'); }
+  b.disabled = false;
+});
 
 async function sair(chamarSignOut = true) {
   pararListeners();
@@ -1048,15 +1105,10 @@ function iniciarApp() {
   /* Leituras: só as diárias dos últimos DIAS_DIARIAS dias (antes lia todas desde o início, e isso crescia todo dia).
      Líder/empresa precisam de índice composto (turno+data / empresa+data): enquanto o índice não existir, volta à consulta antiga. */
   const DIAS_DIARIAS = 90, desdeD = new Date(Date.now() - DIAS_DIARIAS * 864e5).toLocaleDateString('sv-SE');
-  const qAntiga = ehAdmin() ? collection(db, C.diarias)
-    : ehLider() ? query(collection(db, C.diarias), where('turno', '==', perfil.turno))
-    : query(collection(db, C.diarias), where('empresa', '==', perfil.empresa));
-  const qDiarias = ehAdmin() ? query(collection(db, C.diarias), where('data', '>=', desdeD))
-    : ehLider() ? query(collection(db, C.diarias), where('turno', '==', perfil.turno), where('data', '>=', desdeD))
-    : query(collection(db, C.diarias), where('empresa', '==', perfil.empresa), where('data', '>=', desdeD));
-  const ouvirDiarias = (q, podeVoltar) => unsubs.push(onSnapshot(q, s => { diarias = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
-    e => { if (podeVoltar && e && e.code === 'failed-precondition') { console.warn('Diaristas: falta índice para a consulta por data, usando a antiga. Crie pelo link:', e.message); ouvirDiarias(qAntiga, false); } else erroListener(e); }));
-  if (!ehRH()) ouvirDiarias(qDiarias, true);
+  const doPerfil = ehAdmin() ? [] : ehLider() ? [where('turno', '==', perfil.turno)] : [where('empresa', '==', perfil.empresa)];
+  antigosAoVivo = {};
+  if (!ehRH()) ouvirPorPartes(C.diarias, doPerfil, desdeD, l => { diarias = l; render(); },
+    query(collection(db, C.diarias), ...doPerfil));
   unsubs.push(onSnapshot(collection(db, C.bloq), s => {
     const todos = s.docs.map(d => ({ id: d.id, ...d.data() }));
     bloqueados = todos.filter(b => !b.desbloqueado);      // bloqueios valendo
@@ -1070,8 +1122,7 @@ function iniciarApp() {
   }
   if (ehAdmin()) {
     const limite = new Date(Date.now() - 90 * 864e5).toLocaleDateString('sv-SE');
-    unsubs.push(onSnapshot(query(collection(db, C.consultas), where('data', '>=', limite)),
-      s => { consultas = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, erroListener));
+    ouvirPorPartes(C.consultas, [], limite, l => { consultas = l; render(); });
     unsubs.push(onSnapshot(collection(db, C.usuarios), s => { usuarios = s.docs.map(d => ({ uid: d.id, ...d.data() })).filter(u => !u.substituidoPor); render(); }, erroListener));
   }
 

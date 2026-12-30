@@ -5966,11 +5966,13 @@ function vvLigar(dia) {
   const velhos = Object.keys(VV).filter(d => !VV[d].subs.size).sort((a, b) => VV[a].usado - VV[b].usado);
   while (Object.keys(VV).length >= 3 && velhos.length) vvSoltar(velhos.shift());
   e = VV[dia] = { dia, docs: null, subs: new Set(), espera: [], usado: Date.now() };
-  e.un = db.collection('planej_veic').where('data', '==', dia).onSnapshot({ includeMetadataChanges: false }, sn => {
-    e.docs = sn.docs.map(d => Object.assign({ id: d.id }, d.data()));
+  e.un = db.collection('planej_veic').where('data', '==', dia).onSnapshot({ includeMetadataChanges: true }, sn => {
+    /* sem os avisos de metadados, quando o servidor confirma que nada mudou o Firestore não avisa, e a tela esperava os 4 s à toa */
+    const mudou = !e.docs || sn.docChanges().length > 0;
+    if (mudou) e.docs = sn.docs.map(d => Object.assign({ id: d.id }, d.data()));
     if (!sn.metadata.fromCache) e.srv = true;   /* a 1ª leitura do aparelho pode vir da cópia local: o Hora a hora espera a do servidor (até 4 s) */
     if (e.srv) e.espera.splice(0).forEach(f => f.ok(vvCopia(e.docs)));
-    e.subs.forEach(x => { try { x.ok(vvCopia(e.docs)); } catch (er) { console.error(er); } });
+    if (mudou) e.subs.forEach(x => { try { x.ok(vvCopia(e.docs)); } catch (er) { console.error(er); } });
   }, err => { e.espera.splice(0).forEach(f => f.no(err)); e.subs.forEach(x => { try { x.no && x.no(err); } catch (_) {} }); if (VV[dia] === e) delete VV[dia]; });
   return e;
 }
@@ -7497,14 +7499,16 @@ async function renderHora() {
     HH.cache = HH.cache || {}; const ck = HH.cache[data];
     if (ck && Date.now() - ck.em < 180000) { HH.ctx = ck.ctx; HH.exp = ck.exp; const ev = VV[data]; if (ev && ev.docs) HH.ctx.veics = vvCopia(ev.docs); }
     else {
+    let expOk = false; const expP = smEntre(data, addDias(data, 1)).catch(() => null).then(r => { expOk = true; return r; });
     const [veics, ant, horaDocs, pres, exp] = await Promise.all([
       vvDocs(data),
       plSobraAnterior(data).then(x => x.sobra).catch(() => 0),
       Promise.all(TURNOS.map(x => db.collection('hora_hora').doc(x + '_' + data).get().then(sn => sn.exists ? sn.data() : null).catch(() => null))),
       Promise.all(TURNOS.map(x => db.collection('presenca').doc(x + '_' + data).get().then(sn => sn.exists ? sn.data() : null).catch(() => null))),
-      smEntre(data, addDias(data, 1)).catch(() => null)]);
+      Promise.race([expP, new Promise(r => setTimeout(() => r(null), 1200))])]);
     HH.ctx = { veics, ant, horaDocs: Object.fromEntries(TURNOS.map((x, i) => [x, horaDocs[i]])), pres: Object.fromEntries(TURNOS.map((x, i) => [x, pres[i]])) };
-    HH.exp = exp; HH.cache = { [data]: { em: Date.now(), ctx: HH.ctx, exp } };
+    HH.exp = exp; const ck2 = { em: Date.now(), ctx: HH.ctx, exp, lendo: !expOk }; HH.cache = { [data]: ck2 };
+    if (!expOk) expP.then(r => { ck2.exp = r; ck2.lendo = false; if (HH.cache[data] !== ck2 || HH.data !== data || !$('#hh-body')) return; HH.exp = r; hhDesenhar(); });
     }
   } catch (e) { $('#hh-body').innerHTML = '<div class="empty">Não foi possível carregar: ' + esc(msgErro(e)) + '</div>'; return; }
   if (t !== HH.t || data !== HH.data) return;
@@ -7783,6 +7787,7 @@ function hhProgCel(prog, x, s, ed) {
   return '';
 }
 function hhExpHtml(exp, saidas, ed, prog) {
+  if (exp == null && ((HH.cache || {})[HH.data] || {}).lendo) return '<div class="card" style="margin-top:12px"><h3>Veículos expedidos</h3><div class="empty">Carregando…</div></div>';
   if (exp == null) return '<div class="card" style="margin-top:12px"><h3>Veículos expedidos</h3><div class="empty">Não foi possível ler a Solicitação de Monitoramento.</div></div>';
   if (!exp.length) return '<div class="card" style="margin-top:12px"><div class="spread"><h3>Veículos expedidos</h3>' + (temRestrito('rel_exp') ? '<button class="btn sm" id="hh-relexp">📊 Relatório de expedidos</button>' : '') + '</div><div class="empty">Nenhuma saída lançada na Solicitação de Monitoramento para este turno.</div></div>';
   const atr = exp.filter(x => { const pv = (saidas[x.id] || {}).prev; return pv && plAtrasado(plDifMin(x.horaSaida, pv)); });

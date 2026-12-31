@@ -241,7 +241,7 @@ dialog{padding:18px}dialog .bts .b{flex:1 1 auto}
 @media(max-width:360px){.ferr,#motivos,#tFeitos,#tDests,#justs{grid-template-columns:minmax(0,1fr)}}
 #qImg{display:block;width:min(300px,100%,46vh);width:min(300px,100%,46dvh);height:auto;margin:0 auto 12px}#dQr ol{margin:0 0 12px;padding-left:22px}#dQr li{padding:2px 0}#qLink{font-size:14px;color:var(--mut);user-select:all}
 #uTexto{width:100%;min-height:min(400px,56vh);min-height:min(400px,56dvh);resize:vertical;font:inherit;line-height:1.55;padding:14px 16px;border:1px solid var(--linef);border-radius:10px;color:var(--ink);background:#fff}
-@media print{
+@media print{#pRes .lk{display:none}
 @page{margin:14mm}
 body{background:#fff;font-size:11pt}
 .topo,.nav,.avisos,.dados,#toast,.rtopo,.rfil,.rabas,#pBts,#pMais,dialog,.faixa{display:none!important}
@@ -601,7 +601,7 @@ const textoJust=g=>(g.just||[]).map(k=>k==='outro'&&g.obs?g.obs:JUST[k]).join(',
 // Marcou "Líquido": o destino passa a ser o CDL de líquido.
 const destinoTrat=(p,just)=>(just||[]).includes('liquido')?LIQUIDO:motivo(p.motivo).destino;
 const veicDe=p=>S.veiculos.find(v=>v.id===p.veic)||(p._veic&&p._veic.nome?p._veic:undefined);
-const prazoDe=p=>veicDe(p).chegada+PRAZO;
+const prazoDe=p=>((veicDe(p)||{}).chegada||p.criado)+PRAZO;
 function situacao(p,n=agora()){
   if(p.reg)return TIPOS_REG[p.reg.tipo]||'registrado';
   const f=prazoDe(p)-n;
@@ -621,9 +621,11 @@ const chaveF=(id,t)=>id+':'+t;
 function abrirBd(){return bdFotos||(bdFotos=new Promise((ok,nao)=>{const q=indexedDB.open(APP+'-fotos',1);q.onupgradeneeded=()=>q.result.createObjectStore('fotos');q.onsuccess=()=>ok(q.result);q.onerror=()=>{bdFotos=null;nao(q.error);};}));}
 async function bd(modo,f){const b=await abrirBd();return new Promise((ok,nao)=>{const t=b.transaction('fotos',modo),x=f(t.objectStore('fotos'));t.oncomplete=()=>ok(x&&x.result);t.onerror=t.onabort=()=>nao(t.error);});}
 function porFoto(k,blob){const a=FOTOS.get(k);if(a)URL.revokeObjectURL(a.url);if(blob)FOTOS.set(k,{blob,url:URL.createObjectURL(blob)});else FOTOS.delete(k);}
+// Só depois de abrir as fotos dá para saber o que falta enviar. fotosProntas: primeira leitura terminou (com ou sem erro).
+let fotosOk=false,fotosProntas=null;
 async function carregarFotos(){
   try{const ks=await bd('readonly',o=>o.getAllKeys()),bs=await bd('readonly',o=>o.getAll());
-    [...FOTOS.keys()].forEach(k=>porFoto(k,null));ks.forEach((k,i)=>{if(bs[i] instanceof Blob)porFoto(k,bs[i]);});desenhar();}catch(e){/* sem suporte: avisa ao tentar salvar */}
+    [...FOTOS.keys()].forEach(k=>porFoto(k,null));ks.forEach((k,i)=>{if(bs[i] instanceof Blob)porFoto(k,bs[i]);});if(!fotosOk){fotosOk=true;syncAgendar();}desenhar();}catch(e){/* sem suporte: avisa ao tentar salvar */}
 }
 const avisarFotos=()=>{if(canalFotos)canalFotos.postMessage(1);};
 // Reduz a foto e grava de novo: fica leve e perde a localização do celular.
@@ -632,7 +634,7 @@ function reduzir(arq){return new Promise((ok,nao)=>{const u=URL.createObjectURL(
   i.onload=()=>{const e=Math.min(1,FOTO_LADO/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(i.naturalWidth*e));c.height=Math.max(1,Math.round(i.naturalHeight*e));
     const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):nao(new Error('imagem')),'image/jpeg',.72);};
   i.src=u;});}
-async function gravarFoto(id,t,blob){const k=chaveF(id,t);await bd('readwrite',o=>blob?o.put(blob,k):o.delete(k));porFoto(k,blob);avisarFotos();syncAgendar();}
+async function gravarFoto(id,t,blob){const k=chaveF(id,t);await bd('readwrite',o=>blob?o.put(blob,k):o.delete(k));porFoto(k,blob);avisarFotos();fotoApagada(k,!blob);syncAgendar();}
 // Apaga as fotos de pacotes que saíram da lista.
 async function limparFotos(){const ids=new Set([...S.pacotes,...S.trat].map(p=>p.id).concat(oRasc));if(RASC)ids.add(RASC.id);const fora=[...FOTOS.keys()].filter(k=>!ids.has(k.slice(0,k.lastIndexOf(':'))));if(!fora.length)return;
   try{await bd('readwrite',o=>{fora.forEach(k=>o.delete(k));});fora.forEach(k=>porFoto(k,null));avisarFotos();}catch(e){toast('Não consegui apagar as fotos antigas.');}}
@@ -812,7 +814,7 @@ let pacId='';
 function abrirPac(id){const p=S.pacotes.find(x=>x.id===id);if(!p)return;pacId=id;$('pCod').textContent=p.codigo;opcoesVeic($('pVeic'),p.veic,p.reg&&p.reg.tipo!=='pda'?'Não sei / já estava na operação':'');$('pMot').replaceChildren(...MOTIVOS.filter(m=>!m.antigo||m.id===p.motivo).map(m=>el('option',{value:m.id},m.nome)));$('pMot').value=p.motivo;$('pDet').value=p.det||'';$('dPac').showModal();}
 $('dPac').querySelector('form').addEventListener('submit',e=>{e.preventDefault();const p=S.pacotes.find(x=>x.id===pacId);if(p){p.veic=$('pVeic').value;if(p.veic)garantirVeic(p.veic);p.motivo=$('pMot').value;const d=$('pDet').value.trim().replace(/\s+/g,' ');if(d)p.det=d;else delete p.det;if(salvar())toast(p.codigo+' corrigido.');desenhar();}$('dPac').close();});
 $('pExc').addEventListener('click',async()=>{const p=S.pacotes.find(x=>x.id===pacId);$('dPac').close();if(!p)return;
-  if(await perguntar('Excluir pacote?',p.codigo+' sai da lista, com as fotos. Não dá para desfazer.','Excluir',true)){S.pacotes=S.pacotes.filter(x=>x.id!==p.id);limparFotos();if(salvar())toast(p.codigo+' excluído.');desenhar();}});
+  if(await perguntar('Excluir pacote?',p.codigo+' sai da lista, com as fotos. Não dá para desfazer.','Excluir',true)){marcarExcluido(p);S.pacotes=S.pacotes.filter(x=>x.id!==p.id);limparFotos();if(salvar())toast(p.codigo+' excluído.');desenhar();}});
 
 /* ---------- registrar ---------- */
 $('dReg').addEventListener('close',()=>{if(RASC&&!$('dReg').open){RASC=null;limparFotos();}});
@@ -851,7 +853,7 @@ $('dReg').querySelector('form').addEventListener('submit',e=>{
   $('dReg').close();focoCod();
 });
 async function desfazer(id,novo){const p=S.pacotes.find(x=>x.id===id);if(!p||!p.reg)return;
-  if(novo||!veicDe(p)){if(await perguntar('Excluir registro?',p.codigo+' sai da lista, com as fotos. Não dá para desfazer.','Excluir',true)){S.pacotes=S.pacotes.filter(x=>x.id!==id);limparFotos();if(salvar())toast(p.codigo+' excluído.');desenhar();}return;}p.reg=null;const ok=salvar();desenhar();if(ok)toast(p.codigo+' voltou para pendentes.');}
+  if(novo||!veicDe(p)){if(await perguntar('Excluir registro?',p.codigo+' sai da lista, com as fotos. Não dá para desfazer.','Excluir',true)){marcarExcluido(p);S.pacotes=S.pacotes.filter(x=>x.id!==id);limparFotos();if(salvar())toast(p.codigo+' excluído.');desenhar();}return;}p.reg=null;const ok=salvar();desenhar();if(ok)toast(p.codigo+' voltou para pendentes.');}
 
 /* ---------- veículo ---------- */
 let veicId='';
@@ -906,29 +908,39 @@ const dataHora=t=>dm(t)+' às '+hora(t);
 const AVA_DE={rasgado:'rasgado',embalagem:'rasgado',avaria:'muito',etiqueta:'etiqueta',liquida:'liquido',itens:'itens',outro:'outra'};
 const linhas=()=>S.pacotes.concat(remotos()).map(p=>({aj:p.codigo,p,h:historia(p)}));
 /* Relatório junta os pacotes dos outros aparelhos, guardados no Feishu (lê os dias do período pelo Worker; sem Firebase). */
-const RT={dias:new Map(),rodando:false,erro:'',n:0};
+const RT={dias:new Map(),voo:new Map(),rodando:false,erro:'',espera:0,timer:null,corte:false};
+const DIAS_MAX=92;   // período mais longo que o relatório busca nos outros aparelhos
+const temFeishu=()=>!!EU&&/^http/.test(location.protocol);
+const diaVelho=d=>{const c=RT.dias.get(d);return !c||agora()-c.em>(d>=isoDia(somaDias(agora(),-1))?2*MIN:30*MIN);};
+// Um dia por vez; quem já foi buscado há pouco não é pedido de novo.
+function buscarDia(d){if(!diaVelho(d))return Promise.resolve();let v=RT.voo.get(d);
+  if(!v){v=wJson('trat=lista&dia='+d).then(r=>{RT.dias.set(d,{em:agora(),pacs:(r.itens||[]).map(pacRemoto).filter(Boolean)});});RT.voo.set(d,v);const fim=()=>RT.voo.delete(d);v.then(fim,fim);}
+  return v;}
 function remotos(){const ids=new Set(S.pacotes.map(p=>p.id)),vis=new Set(),out=[];
-  RT.dias.forEach(d=>d.pacs.forEach(p=>{if(!ids.has(p.id)&&!vis.has(p.id)){vis.add(p.id);out.push(p);}}));RT.n=out.length;return out;}
+  RT.dias.forEach(d=>d.pacs.forEach(p=>{if(!ids.has(p.id)&&!vis.has(p.id)&&!EXCL.has(p.id)){vis.add(p.id);out.push(p);}}));return out;}
 function pacRemoto(x){const d=x.dados,p=d&&d.tipo==='pac'&&d.p;
   if(!p||typeof p.id!=='string'||typeof p.codigo!=='string'||typeof p.criado!=='number'||typeof p.motivo!=='string')return null;
-  const r={id:p.id,reg:null,codigo:p.codigo.slice(0,60),motivo:p.motivo,criado:p.criado,det:typeof p.det==='string'?p.det.slice(0,120):'',por:typeof p.por==='string'?p.por.slice(0,40):'',veic:'',_remoto:String(x.Aparelho||''),
+  if(d.excluido===true||EXCL.has(p.id))return null;
+  const r={id:p.id,reg:null,codigo:p.codigo.slice(0,60),motivo:motivo(p.motivo)?p.motivo:'outro',criado:p.criado,det:typeof p.det==='string'?p.det.slice(0,120):'',por:typeof p.por==='string'?p.por.slice(0,40):'',veic:'',_remoto:String(x.Aparelho||''),
     _veic:d.veic&&typeof d.veic.nome==='string'?{nome:d.veic.nome.slice(0,40),chegada:Number(d.veic.chegada)||null}:null};
   const g=p.reg;if(g&&typeof g==='object'&&typeof g.em==='number'&&Object.hasOwn(TIPOS_REG,g.tipo))r.reg={em:g.em,quem:String(g.quem||'').slice(0,40),tipo:g.tipo,...(FEITO[g.feito]?{feito:g.feito}:{}),just:Array.isArray(g.just)?g.just.filter(k=>Object.hasOwn(JUST,k)):[],obs:typeof g.obs==='string'?g.obs.slice(0,120):'',...(typeof g.cdl==='string'?{cdl:g.cdl.slice(0,60)}:{})};
   return r;}
 async function relRemotos(j){
-  if(RT.rodando||!EU||!/^http/.test(location.protocol))return;
-  const dias=[],hoje=isoDia(agora()),ontem=isoDia(somaDias(agora(),-1));let t=new Date(j.de+'T12:00').getTime();const fim=somaDias(new Date(j.ate+'T12:00').getTime(),1);t=somaDias(t,-1);
-  while(t<=fim&&dias.length<40){dias.push(isoDia(t));t=somaDias(t,1);}
-  const velho=d=>{const c=RT.dias.get(d);return !c||agora()-c.em>(d>=ontem?2*MIN:30*MIN);},falta=dias.filter(d=>d<=hoje&&velho(d));
-  if(!falta.length)return;RT.rodando=true;RT.erro='';$('pRes').dataset.rt='1';
-  try{for(let i=0;i<falta.length;i+=4)await Promise.all(falta.slice(i,i+4).map(async d=>{const r=await wJson('trat=lista&dia='+d);RT.dias.set(d,{em:agora(),pacs:(r.itens||[]).map(pacRemoto).filter(Boolean)});}));}
-  catch(e){RT.erro=e.message||'erro';}
-  RT.rodando=false;if(pagina()==='relatorio')desenharRel();}
+  RT.corte=false;if(!temFeishu())return;
+  let dias=[];const hoje=isoDia(agora()),fim=isoDia(somaDias(new Date(j.ate+'T12:00').getTime(),1)),ult=fim<hoje?fim:hoje,pri=isoDia(somaDias(new Date(j.de+'T12:00').getTime(),-1));
+  for(let t=new Date(ult+'T12:00').getTime();isoDia(t)>=pri;t=somaDias(t,-1)){if(dias.length>=DIAS_MAX+2){RT.corte=true;break;}dias.push(isoDia(t));}
+  dias=dias.filter(diaVelho);if(!dias.length){RT.erro='';return;}
+  if(RT.rodando||agora()<RT.espera)return;
+  RT.rodando=true;RT.erro='';clearTimeout(RT.timer);
+  try{for(let i=0;i<dias.length;i+=4)await Promise.all(dias.slice(i,i+4).map(buscarDia));}
+  // Falhou: espera 2 minutos antes de tentar de novo, ou a pessoa toca em "Tentar de novo".
+  catch(e){RT.erro=e.message||'erro';RT.espera=agora()+2*MIN;RT.timer=setTimeout(()=>{if(!travado&&pagina()==='relatorio')desenharRel();},2*MIN+500);}
+  RT.rodando=false;if(!travado&&pagina()==='relatorio')desenharRel();}
 const ultimo=(a,b)=>b.h[b.h.length-1][0]-a.h[a.h.length-1][0];
 // Tudo o que aconteceu com o pacote, em ordem: [quando, título, detalhe].
 function historia(p){
   const h=[];
-  {const v=veicDe(p),g=p.reg;h.push([p.criado,'Encontrado na operação',[problema(p),v&&v.nome+', chegou '+dataHora(v.chegada),p.por&&'por '+p.por]]);
+  {const v=veicDe(p),g=p.reg;h.push([p.criado,'Encontrado na operação',[problema(p),v&&v.nome+(v.chegada?', chegou '+dataHora(v.chegada):''),p.por&&'por '+p.por]]);
     if(g){const d=destinoTrat(p,g.just);h.push([g.em,NOMES[TIPOS_REG[g.tipo]],g.tipo==='conserto'?[g.feito&&FEITO[g.feito],'Voltou para a operação','por '+g.quem]:g.tipo==='tratativa'?[textoJust(g)&&'Por que foi: '+textoJust(g),d,'por '+g.quem]:[atrasado(p)&&'Depois do prazo','por '+g.quem]]);}}
   return h.sort((a,b)=>a[0]-b[0]).map(([q,a,d])=>[q,a,d.filter(Boolean).join(' · ')]);
 }
@@ -967,10 +979,12 @@ const VOLTOU='Voltou para a operação';
 function resumoDe({aj,p}){const g=p.reg,cs=g&&g.tipo==='conserto',tr=g&&g.tipo==='tratativa';
   return {aj,problema:problema(p),feito:cs?g.feito?FEITO[g.feito]:'Arrumado':tr?'Enviado para a tratativa':g?'Registrado no PDA':'',motivo:tr?textoJust(g):'',
     destino:cs?VOLTOU:tr?destinoTrat(p,g.just)||'Tratativa':g?'–':estado(p)[1],em:g?g.em:p.criado,quem:g?g.quem:p.por||''};}
+// O mesmo AJ registrado em mais de um aparelho, no mesmo turno, conta uma vez: vale o registro mais recente. Sem código, cada um é um pacote.
+function umPorAj(l){const v=new Set();return l.filter(x=>{if(x.aj.startsWith(SEMCOD))return true;const k=x.aj+'|'+chaveT(turnoDe(x.p.criado));if(v.has(k))return false;v.add(k);return true;});}
 function contas(j=janela()){
-  const l=linhas().filter(x=>j.dentro(x.p.criado)).sort(ultimo),reg=k=>l.filter(x=>x.p.reg&&x.p.reg.tipo===k);
+  const todos=linhas().filter(x=>j.dentro(x.p.criado)).sort(ultimo),l=umPorAj(todos),reg=k=>l.filter(x=>x.p.reg&&x.p.reg.tipo===k);
   const junta=(f,nome,ord)=>{const m=new Map();l.forEach(x=>{const k=f(x);m.set(k,(m.get(k)||0)+1);});return [...m].sort(ord||((a,b)=>a[0]<b[0]?-1:1)).map(([k,v])=>[nome(k),v]);};
-  const env=reg('tratativa'),c={j,l,total:l.length,arr:reg('conserto').length,env:env.length,pda:reg('pda').length,pend:l.filter(x=>!x.p.reg).length,ex:l.some(x=>x.p.exemplo)};
+  const env=reg('tratativa'),c={j,l,dup:todos.length-l.length,total:l.length,arr:reg('conserto').length,env:env.length,pda:reg('pda').length,pend:l.filter(x=>!x.p.reg).length,ex:l.some(x=>x.p.exemplo)};
   const mes=(new Date(j.ate)-new Date(j.de))/864e5>62;
   c.vol=[[mes?'Por mês':'Por dia',junta(x=>j.diaDe(x.p.criado).slice(0,mes?7:10),k=>mes?k.slice(5)+'/'+k.slice(0,4):diaCurto(k))],
     ['Por turno',junta(x=>turnoDe(x.p.criado).id,k=>{const t=TURNOS.find(y=>y.id===k);return t.nome+' ('+t.faixa+')';})],
@@ -1007,8 +1021,11 @@ function desenharRel(){
   const lista=q||rAba==='detalhe';$('pMais').hidden=!lista||l.length<=pMax;$('pBts').hidden=!q&&!l.length&&lista;$('pCopiar').hidden=$('pPlan').hidden=$('pImp').hidden=lista&&!l.length;
   $('pVazio').hidden=!lista||!!l.length;$('pVazio').textContent=q?'Nenhum pacote com esse AJ nos dias já carregados.':'Nenhum pacote nesse período. Escolha outro dia ou horário.';
   const ro=q?0:c.l.filter(x=>x.p._remoto).length;
-  $('pRes').textContent+=RT.rodando?' Juntando os outros aparelhos…':RT.erro?' Só deste aparelho: não consegui buscar os outros ('+RT.erro+').':ro?' Inclui '+plural(ro,'pacote de outros aparelhos','pacotes de outros aparelhos')+'.':'';
-  if(!q)relRemotos(c.j);
+  if(!q){relRemotos(c.j);
+    $('pRes').textContent+=(RT.rodando?' Juntando os outros aparelhos…':RT.erro?' Podem faltar pacotes de outros aparelhos: não consegui buscar ('+RT.erro+').':ro?' Inclui '+plural(ro,'pacote de outros aparelhos','pacotes de outros aparelhos')+'.':'')
+      +(c.dup?' '+plural(c.dup,'registro repetido','registros repetidos')+' do mesmo AJ no mesmo turno não '+(c.dup===1?'foi contado':'foram contados')+'.':'')
+      +(RT.corte?' Período longo: dos outros aparelhos entram só os '+DIAS_MAX+' dias mais recentes.':'');
+    if(RT.erro&&!RT.rodando)$('pRes').append(' ',el('button',{class:'lk',type:'button',on:()=>{RT.espera=0;desenharRel();}},'Tentar de novo'));}
 }
 const achados=q=>linhas().filter(x=>x.aj.includes(q)).sort(ultimo);
 const PE='Controle de apoio. O registro oficial é o do PDA.';
@@ -1078,16 +1095,25 @@ document.querySelectorAll('[data-ir]').forEach(b=>b.addEventListener('click',()=
 function doTurno(){const t=turnoVer()||turnoDe(agora());return contas({de:t.dia,ate:t.dia,dentro:x=>chaveT(turnoDe(x))===chaveT(t),diaDe:()=>t.dia,txt:t.nome+' de '+diaLongo(t.dia)+' ('+t.faixa+')'});}
 // Resumo no mesmo padrão do "Hora a hora" da Presença: só quantidades.
 const SEMANA=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
-function textoTurno(){const c=doTurno(),t=turnoVer()||turnoDe(agora()),atual=chaveT(t)===chaveT(turnoDe(agora())),L=[],itens=l=>l.map(x=>x[0]+' ('+x[1]+')').join(', ');
+function textoTurno(falta){const c=doTurno(),t=turnoVer()||turnoDe(agora()),atual=chaveT(t)===chaveT(turnoDe(agora())),L=[],itens=l=>l.map(x=>x[0]+' ('+x[1]+')').join(', ');
   if(c.ex)L.push('⚠️ TEM DADOS DE EXEMPLO','');
   L.push('🛠️ TRATATIVA MG-32 – '+t.nome,SEMANA[new Date(t.dia+'T12:00').getDay()]+' '+diaLongo(t.dia)+' · '+t.faixa,'','📦 Registrados'+(atual?' até '+hora(agora()):'')+': '+(c.total?plural(c.total,'pacote','pacotes'):'nenhum'));
+  if(falta)L.splice(c.ex?2:0,0,'⚠️ SÓ DESTE APARELHO: não consegui buscar os outros','');
   if(!c.total)return L.join('\n');
   L.push('✅ Arrumados: '+(c.arr||'nenhum'),'➡️ Enviados à tratativa: '+(c.env||'nenhum'));if(c.pda)L.push('📱 Registrados no PDA: '+c.pda);if(c.pend)L.push('⏳ Pendentes: '+c.pend);
   const como=['fita','etiqueta','ambos',''].map(k=>[{fita:'com fita',etiqueta:'com etiqueta nova',ambos:'com fita e etiqueta nova','':'sem detalhe'}[k],c.l.filter(x=>x.p.reg&&x.p.reg.tipo==='conserto'&&(x.p.reg.feito||'')===k).length]).filter(x=>x[1]);
   L.push('','🔄 RETORNARAM PARA A OPERAÇÃO: '+(c.arr?c.arr+' de '+plural(c.total,'pacote','pacotes'):'nenhum'));if(como.length)L.push('Arrumados '+itens(como));
   L.push('','🔎 Problemas: '+itens(c.vol[3][1]));if(c.env)L.push('','📍 Destino dos enviados: '+itens(c.dest.slice(1)));
   return L.join('\n');}
-$('bRelT').addEventListener('click',()=>{const t=turnoVer()||turnoDe(agora());$('uTit').textContent='Relatório do turno – '+t.nome;$('uTexto').value=textoTurno();msg('uMsg');$('dTurno').showModal();$('uTexto').scrollTop=0;$('uCopiar').focus({preventScroll:true});});
+// Mostra na hora o que há neste aparelho e junta os outros aparelhos (um pedido só, o dia daquele turno).
+let abriuTurno=0;
+$('bRelT').addEventListener('click',async()=>{const t=turnoVer()||turnoDe(agora()),n=++abriuTurno,b=$('uCopiar'),por=f=>{$('uTexto').value=textoTurno(f);$('uTexto').scrollTop=0;};
+  $('uTit').textContent='Relatório do turno – '+t.nome;b.disabled=false;msg('uMsg');por();$('dTurno').showModal();b.focus({preventScroll:true});
+  if(!temFeishu())return;
+  if(diaVelho(t.dia)){b.disabled=true;msg('uMsg','ok','Buscando os outros aparelhos…');}
+  let falha='';try{await buscarDia(t.dia);}catch(e){falha=e.message||'erro';}
+  if(n!==abriuTurno||!$('dTurno').open)return;
+  por(!!falha);b.disabled=false;msg('uMsg',falha?'erro':'ok',falha?'Só deste aparelho: não consegui buscar os outros ('+falha+'). Feche e abra de novo para tentar.':'Inclui todos os aparelhos que já enviaram.');b.focus({preventScroll:true});});
 $('uCopiar').addEventListener('click',async()=>{let ok=false;try{await navigator.clipboard.writeText($('uTexto').value);ok=true;}catch(e){$('uTexto').focus();$('uTexto').select();try{ok=document.execCommand('copy');}catch(_){}}
   msg('uMsg',ok?'ok':'erro',ok?'Copiado. Agora cole no grupo do Lark.':'Não copiou. Selecione o texto e copie.');});
 $('pImp').addEventListener('click',()=>{pMax=1e9;desenharRel();const q=limpaCod($('pAj').value);$('iTxt').textContent=(q?'Histórico do AJ '+q:(rAba==='gestao'?'Resumo para a gestão. ':'Detalhado por AJ. ')+janela().txt)+'. Gerado em '+dataHora(agora())+(EU?' por '+EU.nome:'')+'. '+PE;
@@ -1274,13 +1300,22 @@ async function ligarPlan(){
    Nada disso usa o Firebase. Só quem está logado na Presença envia ou vê. */
 const WORKER='https://prev-feishu.marcos-silveira.workers.dev';
 const SYNC=APP+'-sync',APARELHO=(()=>{let a='';try{a=localStorage.getItem(APP+'-aparelho')||'';if(!a){a='AP-'+Math.random().toString(36).slice(2,7).toUpperCase();localStorage.setItem(APP+'-aparelho',a);}}catch(_){a='AP-?';}return a;})();
-const SY={timer:null,rodando:false,erro:'',falta:0,ultimo:0};
+const SY={timer:null,rodando:false,erro:'',atual:'',falhou:new Map()};
+const lerLocal=k=>{try{return JSON.parse(localStorage.getItem(APP+k)||'{}')||{};}catch(_){return {};}},gravaLocal=(k,o)=>{try{localStorage.setItem(APP+k,JSON.stringify(o));}catch(_){}};
+// Fotos que a pessoa apagou: só estas saem do Feishu. Foto que não abriu neste aparelho continua lá.
+function fotoApagada(k,sim){const o=lerLocal('-fotos-apagadas'),id=k.slice(0,k.lastIndexOf(':'));if(sim?!syncLer()[id]&&SY.atual!==id:!o[k])return;if(sim)o[k]=1;else delete o[k];gravaLocal('-fotos-apagadas',o);}
+// Pacote excluído que já tinha subido: vai marcado como "Excluído", e os relatórios deixam de contar.
+const EXCL=new Set(Object.keys(lerLocal('-excluidos')));
+function marcarExcluido(p){if(p.exemplo||!temFeishu())return;EXCL.add(p.id);if(!syncLer()[p.id]&&SY.atual!==p.id&&!SY.falhou.has(p.id))return;
+  const l=linhaSync(p,'pac'),o=lerLocal('-excluidos');l.campos['Situação']='Excluído';l.dados.excluido=true;o[p.id]=l;gravaLocal('-excluidos',o);}
 const syncLer=()=>{try{return JSON.parse(localStorage.getItem(SYNC)||'{}')||{};}catch(_){return {};}};
 const syncGrava=o=>{try{localStorage.setItem(SYNC,JSON.stringify(o));}catch(_){}};
 function syncAgendar(ms){try{if(!/^http/.test(location.protocol)||!EU)return;clearTimeout(SY.timer);SY.timer=setTimeout(syncRodar,ms||4000);}catch(_){/* ainda carregando a página */}}
+const ESPERA_REDE=60000;   // sem resposta em 1 minuto, desiste e tenta depois
 async function wFetch(q,op){const u=window.firebase&&firebase.auth().currentUser;if(!u)throw new Error('sem login');
   const o=Object.assign({},op||{});o.headers=Object.assign({Authorization:'Bearer '+await u.getIdToken()},o.headers||{});
-  let r;try{r=await fetch(WORKER+'/?'+q,o);}catch(e){throw new Error('sem internet');}return r;}
+  const ab=window.AbortController?new AbortController():null,tm=ab&&setTimeout(()=>ab.abort(),ESPERA_REDE);if(ab)o.signal=ab.signal;
+  let r;try{r=await fetch(WORKER+'/?'+q,o);}catch(e){const f=new Error('sem internet');f.rede=true;throw f;}finally{clearTimeout(tm);}return r;}
 async function wJson(q,corpo){const r=await wFetch(q,corpo?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(corpo)}:{});
   let j={};try{j=await r.json();}catch(_){}if(!r.ok||!j.ok){const e=new Error(j.erro||'HTTP '+r.status);e.st=r.status;throw e;}return j;}
 // o que vai para a Base: campos para ler no Feishu + "Dados" (o registro inteiro, para mostrar nos outros aparelhos)
@@ -1293,32 +1328,50 @@ function linhaSync(x,tipo){
 }
 const assinaFoto=(id,t)=>{const f=FOTOS.get(chaveF(id,t));return f&&!eVideo(chaveF(id,t))?f.blob.size+':'+f.blob.type:'';};
 const b64De=blob=>new Promise((ok,nao)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>nao(r.error);r.readAsDataURL(blob);});
-function syncPendentes(){const st=syncLer(),out=[];
+function syncPendentes(){const st=syncLer(),ap=lerLocal('-fotos-apagadas'),exc=lerLocal('-excluidos'),out=[],aqui=new Set(S.pacotes.map(p=>p.id));
   S.pacotes.filter(p=>!p.exemplo).forEach(p=>out.push(['pac',p]));S.trat.filter(t=>!t.exemplo).forEach(t=>out.push(['trat',t]));
-  return out.map(([tipo,x])=>{const l=linhaSync(x,tipo),h=JSON.stringify(l),fa=assinaFoto(x.id,'antes'),fd=assinaFoto(x.id,'depois'),a=st[x.id]||{};
-    return {id:x.id,l,h,fa,fd,muda:a.h!==h||a.fa!==fa||a.fd!==fd,a};}).filter(x=>x.muda);}
+  const r=out.map(([tipo,x])=>{const l=linhaSync(x,tipo),h=JSON.stringify(l),a=st[x.id]||{},fotos=[],n={h};
+    // sem foto aqui e sem a marca de apagada: não mexe na que está no Feishu
+    ['antes','depois'].forEach(t=>{const c='f'+t[0],velha=a[c]||'',sig=fotosOk?assinaFoto(x.id,t):'';n[c]=sig||(ap[chaveF(x.id,t)]?'':velha);if(n[c]!==velha)fotos.push(t);});
+    return {id:x.id,cod:l.campos['Código'],l,n,fotos,muda:a.h!==h||fotos.length>0};}).filter(x=>x.muda);
+  for(const id in exc)if(!aqui.has(id))r.push({id,cod:exc[id].campos['Código'],l:exc[id],fotos:[],exc:true});
+  return r;}
+async function syncEnviar(x){
+  const fotos={};for(const t of x.fotos){const f=x.n['f'+t[0]]&&FOTOS.get(chaveF(x.id,t));if(x.n['f'+t[0]]&&!f)throw new Error('foto não abriu');fotos[t]=f?{b64:await b64De(f.blob),tipo:f.blob.type}:null;}
+  await wJson('trat=grava',{id:x.id,campos:x.l.campos,dados:x.l.dados,fotos});
+  const st=syncLer();
+  if(x.exc){delete st[x.id];const o=lerLocal('-excluidos');delete o[x.id];gravaLocal('-excluidos',o);}
+  else{st[x.id]=x.n;const ap=lerLocal('-fotos-apagadas');let m=false;x.fotos.forEach(t=>{const k=chaveF(x.id,t);if(!x.n['f'+t[0]]&&ap[k]&&!FOTOS.has(k)){delete ap[k];m=true;}});if(m)gravaLocal('-fotos-apagadas',ap);}
+  syncGrava(st);}
+// Envia um por um. O que dá erro fica para depois (2, 4, 8… até 60 min) e não segura os outros.
 async function syncRodar(){
-  if(SY.rodando||!EU)return;SY.rodando=true;SY.erro='';
-  try{const lst=syncPendentes();SY.falta=lst.length;
-    for(const x of lst){
-      const fotos={};
-      for(const [t,sig] of [['antes',x.fa],['depois',x.fd]]){if(sig===(x.a['f'+t[0]]||''))continue;
-        fotos[t]=sig?{b64:await b64De(FOTOS.get(chaveF(x.id,t)).blob),tipo:FOTOS.get(chaveF(x.id,t)).blob.type}:null;}
-      await wJson('trat=grava',{id:x.id,campos:x.l.campos,dados:x.l.dados,fotos});
-      const st=syncLer();st[x.id]={h:x.h,fa:x.fa,fd:x.fd};syncGrava(st);SY.falta--;
+  if(SY.rodando||!EU)return;SY.rodando=true;SY.erro='';clearTimeout(SY.timer);let parou=false;
+  try{
+    if(fotosProntas)await Promise.race([fotosProntas,new Promise(ok=>setTimeout(ok,10000))]);
+    const vez=x=>{const f=SY.falhou.get(x.id);return !f||agora()>=f.ate;};let seguidas=0;
+    // ao acabar a lista, confere de novo: o que foi registrado no meio do caminho também sobe
+    for(let l;!parou&&EU&&(l=syncPendentes().filter(vez)).length;)for(const x of l){
+      if(parou||!EU)break;
+      if([...S.pacotes,...S.trat].some(p=>p.id===x.id)===!!x.exc)continue;   // foi excluído (ou voltou) enquanto a fila andava
+      SY.atual=x.id;
+      try{await syncEnviar(x);SY.falhou.delete(x.id);seguidas=0;}
+      catch(e){SY.erro=e.message||'erro';
+        if(e.rede||e.st===401||e.st===403||e.st===429||e.message==='sem login')parou=true;
+        else{const n=((SY.falhou.get(x.id)||{}).n||0)+1;SY.falhou.set(x.id,{n,cod:x.cod,ate:agora()+Math.min(60,Math.pow(2,n))*MIN});if(++seguidas>=3)parou=true;}}
+      SY.atual='';
     }
-    SY.ultimo=agora();
-  }catch(e){SY.erro=e.message||'erro';clearTimeout(SY.timer);SY.timer=setTimeout(syncRodar,2*MIN);}
-  finally{SY.rodando=false;tdSyncTxt();}
+  }catch(e){SY.erro=e.message||'erro';}
+  finally{SY.rodando=false;SY.atual='';if(EU&&syncPendentes().length){clearTimeout(SY.timer);SY.timer=setTimeout(syncRodar,2*MIN);}tdSyncTxt();}
 }
 window.addEventListener('online',()=>syncAgendar(1000));
 function tdSyncTxt(){const e=$('tdSync');if(!e)return;const n=EU?syncPendentes().length:0;
-  e.textContent=n?'⏳ '+plural(n,'registro deste aparelho ainda não subiu','registros deste aparelho ainda não subiram')+(SY.erro?' ('+SY.erro+'). Tento de novo sozinho.':'.'):'✅ Tudo deste aparelho já está no Feishu.';}
+  const pr=[...SY.falhou.values()].map(f=>f.cod);
+  e.textContent=n?'⏳ '+plural(n,'registro deste aparelho ainda não subiu','registros deste aparelho ainda não subiram')+(SY.erro?' ('+SY.erro+'). Tento de novo sozinho.':'.')+(pr.length?' Com erro: '+pr.slice(0,5).join(', ')+(pr.length>5?' e mais '+(pr.length-5):'')+'.':''):'✅ Tudo deste aparelho já está no Feishu.';}
 /* página "Todos os aparelhos" */
 const TD={dia:'',itens:[],carregando:false,erro:'',em:0};
 function tdAbrir(){if(!$('tdDia').value)$('tdDia').value=turnoDe(agora()).dia;tdSyncTxt();if(!TD.itens.length||TD.dia!==$('tdDia').value||agora()-TD.em>60000)tdCarregar();else tdDesenhar();}
 async function tdCarregar(){const dia=$('tdDia').value;if(!dia)return;TD.dia=dia;TD.carregando=true;TD.erro='';tdDesenhar();
-  try{const j=await wJson('trat=lista&dia='+dia);if(TD.dia!==dia)return;TD.itens=j.itens||[];TD.em=agora();}
+  try{const j=await wJson('trat=lista&dia='+dia);if(TD.dia!==dia)return;TD.itens=(j.itens||[]).filter(x=>{const d=x.dados||{};return d.excluido!==true&&!(d.p&&EXCL.has(d.p.id));});TD.em=agora();}
   catch(e){TD.erro=e.message;TD.itens=[];}
   TD.carregando=false;tdDesenhar();}
 function tdDesenhar(){
@@ -1362,7 +1415,7 @@ window.addEventListener('appinstalled',()=>{convite=null;$('fInst').hidden=true;
 
 /* ---------- início ---------- */
 if(LOCAL)destravar(null);
-setInterval(tique,1000);ligarPlan();carregarFotos();
+setInterval(tique,1000);ligarPlan();fotosProntas=carregarFotos();
 if(window.BroadcastChannel){canalFotos=new BroadcastChannel(APP+'-fotos');canalFotos.onmessage=carregarFotos;}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tique();});
 window.addEventListener('storage',e=>{if(!travado&&(e.key===CHAVE||e.key===null)){carregar();desenhar();}});
